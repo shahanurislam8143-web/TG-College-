@@ -1,0 +1,250 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------- Helper Functions ----------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function currentUserDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userExists() {
+      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userRole() {
+      return userExists() ? currentUserDoc().data.role : 'student';
+    }
+
+    function userStatus() {
+      return userExists() ? currentUserDoc().data.status : 'active';
+    }
+
+    function isNotBanned() {
+      return isSignedIn() && userStatus() == 'active';
+    }
+
+    function isSuperAdmin() {
+      return isSignedIn() && (
+        request.auth.token.role == 'super_admin' ||
+        userRole() == 'super_admin'
+      );
+    }
+
+    function isModeratorOrAdmin() {
+      return isSignedIn() && (
+        request.auth.token.role in ['super_admin', 'moderator'] ||
+        userRole() in ['super_admin', 'moderator']
+      );
+    }
+
+    function validStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    // ---------- Users Collection ----------
+    match /users/{userId} {
+      // Profiles can be viewed by signed-in users or if marked public
+      allow read: if isSignedIn() || resource.data.privacyProfile == 'public';
+
+      // Public registration: MUST enforce student role, unverified, active status
+      allow create: if isOwner(userId)
+        && validStr(request.resource.data.fullName, 2, 100)
+        && validStr(request.resource.data.email, 5, 160)
+        && validStr(request.resource.data.collegeName, 2, 180)
+        && request.resource.data.role == 'student'
+        && request.resource.data.verified == false
+        && request.resource.data.status == 'active'
+        && !('banReason' in request.resource.data)
+        && !('suspendedUntil' in request.resource.data);
+
+      // Profile updates:
+      // 1) Owner can edit only safe profile/privacy fields; CANNOT alter role, verified, status
+      // 2) Moderator can verify or suspend/ban students, but CANNOT change role or touch super_admin
+      // 3) Super Admin can manage any user including moderator role assignments
+      allow update: if (
+        isOwner(userId)
+        && isNotBanned()
+        && !request.resource.data.diff(resource.data).affectedKeys()
+            .hasAny(['role', 'verified', 'status', 'banReason', 'suspendedUntil', 'uid', 'createdAt'])
+      ) || (
+        isModeratorOrAdmin()
+        && resource.data.role != 'super_admin'
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'uid', 'createdAt'])
+      ) || isSuperAdmin();
+
+      // Account deletion: owner or Super Admin
+      allow delete: if isOwner(userId) || isSuperAdmin();
+    }
+
+    // ---------- Posts Collection ----------
+    match /posts/{postId} {
+      allow read: if resource.data.visibility == 'public'
+        || isSignedIn()
+        || isModeratorOrAdmin();
+
+      allow create: if isSignedIn()
+        && isNotBanned()
+        && request.resource.data.authorId == request.auth.uid
+        && validStr(request.resource.data.text, 0, 5000);
+
+      allow update: if (
+        isOwner(resource.data.authorId)
+        && isNotBanned()
+        && request.resource.data.authorId == resource.data.authorId
+      ) || (
+        isSignedIn()
+        && isNotBanned()
+        && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['likes', 'likeCount', 'commentCount', 'shareCount'])
+      ) || isModeratorOrAdmin();
+
+      allow delete: if isOwner(resource.data.authorId) || isModeratorOrAdmin();
+    }
+
+    // ---------- Comments Collection ----------
+    match /comments/{commentId} {
+      allow read: if true;
+
+      allow create: if isSignedIn()
+        && isNotBanned()
+        && request.resource.data.authorId == request.auth.uid
+        && validStr(request.resource.data.text, 1, 2000);
+
+      allow update: if isOwner(resource.data.authorId)
+        && isNotBanned()
+        && request.resource.data.authorId == resource.data.authorId
+        && validStr(request.resource.data.text, 1, 2000);
+
+      allow delete: if isOwner(resource.data.authorId) || isModeratorOrAdmin();
+    }
+
+    // ---------- Friend Requests Collection ----------
+    // Document ID recommended: {fromUid}_{toUid} to prevent duplicates
+    match /friendRequests/{reqId} {
+      allow read: if isSignedIn() && (
+        resource.data.fromUid == request.auth.uid ||
+        resource.data.toUid == request.auth.uid
+      );
+
+      allow create: if isSignedIn()
+        && isNotBanned()
+        && request.resource.data.fromUid == request.auth.uid
+        && request.resource.data.toUid != request.auth.uid
+        && request.resource.data.status == 'pending';
+
+      allow update: if isSignedIn() && isNotBanned() && (
+        resource.data.toUid == request.auth.uid ||
+        resource.data.fromUid == request.auth.uid
+      );
+
+      allow delete: if isSignedIn() && (
+        resource.data.fromUid == request.auth.uid ||
+        resource.data.toUid == request.auth.uid
+      );
+    }
+
+    // ---------- Friendships Collection ----------
+    match /friendships/{pairId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn()
+        && isNotBanned()
+        && request.auth.uid in request.resource.data.users;
+      allow delete: if isSignedIn()
+        && request.auth.uid in resource.data.users;
+    }
+
+    // ---------- Private Messenger ----------
+    match /conversations/{convId} {
+      allow read: if isSignedIn() && request.auth.uid in resource.data.participants;
+      allow create: if isSignedIn()
+        && isNotBanned()
+        && request.auth.uid in request.resource.data.participants
+        && request.resource.data.participants.size() == 2;
+      allow update: if isSignedIn()
+        && request.auth.uid in resource.data.participants;
+
+      match /messages/{msgId} {
+        allow read: if isSignedIn()
+          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participants;
+
+        allow create: if isSignedIn()
+          && isNotBanned()
+          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participants
+          && request.resource.data.senderId == request.auth.uid;
+
+        allow update: if isSignedIn()
+          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participants
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readBy', 'seen']);
+
+        allow delete: if isOwner(resource.data.senderId) || isModeratorOrAdmin();
+      }
+    }
+
+    // ---------- Notifications ----------
+    match /notifications/{notifId} {
+      allow read, update, delete: if isSignedIn() && (
+        resource.data.toUid == request.auth.uid || isModeratorOrAdmin()
+      );
+      allow create: if isSignedIn() && isNotBanned() && (
+        request.resource.data.fromUid == request.auth.uid || isModeratorOrAdmin()
+      );
+    }
+
+    // ---------- College Directory & Academic Data ----------
+    match /colleges/{collegeId} {
+      allow read: if true;
+      allow create, update, delete: if isModeratorOrAdmin();
+    }
+
+    match /teachers/{teacherId} {
+      allow read: if true;
+      allow create, update, delete: if isModeratorOrAdmin();
+    }
+
+    match /notices/{noticeId} {
+      allow read: if true;
+      allow create, update, delete: if isModeratorOrAdmin();
+    }
+
+    match /classRoutines/{routineId} {
+      allow read: if true;
+      allow create, update, delete: if isModeratorOrAdmin();
+    }
+
+    match /examRoutines/{routineId} {
+      allow read: if true;
+      allow create, update, delete: if isModeratorOrAdmin();
+    }
+
+    // ---------- Reports & Moderation ----------
+    match /reports/{reportId} {
+      allow create: if isSignedIn()
+        && isNotBanned()
+        && request.resource.data.reporterId == request.auth.uid
+        && request.resource.data.status == 'open';
+      allow read: if isModeratorOrAdmin() || isOwner(resource.data.reporterId);
+      allow update, delete: if isModeratorOrAdmin();
+    }
+
+    // ---------- Website Settings, Branding & Welcome Screen ----------
+    match /settings/{docId} {
+      allow read: if true;
+      allow write: if isSuperAdmin();
+    }
+
+    // ---------- Activity Logs ----------
+    match /activityLogs/{logId} {
+      allow read: if isModeratorOrAdmin();
+      allow create: if isModeratorOrAdmin();
+      allow update, delete: if false;
+    }
+  }
+}

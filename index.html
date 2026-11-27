@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>TG College — Bangladesh Student Social Network</title>
+    <meta
+      name="description"
+      content="TG College connects college students across Bangladesh with campus news feeds, college directories, class and exam routines, private messaging, and verified student communities."
+    />
+    <meta property="og:title" content="TG College — Bangladesh Student Social Network" />
+    <meta
+      property="og:description"
+      content="Connect with classmates across Bangladesh, view college notices, routines, teacher profiles, and chat in real time."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <div id="app" class="app-shell">
+      <div class="boot-screen" aria-live="polite">
+        <div class="boot-card">
+          <div class="spinner" aria-hidden="true"></div>
+          <p class="boot-title">Loading TG College</p>
+        </div>
+      </div>
+    </div>
+
+    <div id="modal-root" aria-live="polite"></div>
+    <div id="toast-root" class="toast-stack" aria-live="polite" aria-atomic="true"></div>
+
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

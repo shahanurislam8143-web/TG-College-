@@ -1,0 +1,78 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isImage() {
+      return request.resource != null
+        && request.resource.contentType.matches('image/.*');
+    }
+
+    function isVideo() {
+      return request.resource != null
+        && request.resource.contentType.matches('video/.*');
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        request.auth.token.role in ['super_admin', 'moderator'] ||
+        firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role in ['super_admin', 'moderator']
+      );
+    }
+
+    // Profile Avatars (max 5 MB)
+    match /avatars/{userId}/{fileName} {
+      allow read: if true;
+      allow write: if isOwner(userId)
+        && isImage()
+        && request.resource.size <= 5 * 1024 * 1024;
+      allow delete: if isOwner(userId) || isAdmin();
+    }
+
+    // Profile Cover Photos (max 5 MB)
+    match /covers/{userId}/{fileName} {
+      allow read: if true;
+      allow write: if isOwner(userId)
+        && isImage()
+        && request.resource.size <= 5 * 1024 * 1024;
+      allow delete: if isOwner(userId) || isAdmin();
+    }
+
+    // Social Feed Post Media (Images <= 10 MB, Videos <= 50 MB)
+    match /posts/{userId}/{fileName} {
+      allow read: if true;
+      allow write: if isOwner(userId) && (
+        (isImage() && request.resource.size <= 10 * 1024 * 1024) ||
+        (isVideo() && request.resource.size <= 50 * 1024 * 1024)
+      );
+      allow delete: if isOwner(userId) || isAdmin();
+    }
+
+    // Private Messenger Photos (Images <= 10 MB, only participants via convId)
+    match /messages/{convId}/{senderId}/{fileName} {
+      allow read: if isSignedIn()
+        && request.auth.uid in firestore.get(/databases/(default)/documents/conversations/$(convId)).data.participants;
+      allow write: if isOwner(senderId)
+        && request.auth.uid in firestore.get(/databases/(default)/documents/conversations/$(convId)).data.participants
+        && isImage()
+        && request.resource.size <= 10 * 1024 * 1024;
+      allow delete: if isOwner(senderId) || isAdmin();
+    }
+
+    // Admin Managed Assets: Colleges, Teachers, Branding, Welcome Screen
+    match /admin/{folder}/{fileName} {
+      allow read: if true;
+      allow write: if isAdmin()
+        && isImage()
+        && request.resource.size <= 5 * 1024 * 1024;
+      allow delete: if isAdmin();
+    }
+  }
+}
